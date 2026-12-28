@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192" width="192" height="192" role="img" aria-label="bspell logo">
+  <defs>
+    <linearGradient id="bspell-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1d1d24"/>
+      <stop offset="55%" stop-color="#0f0f14"/>
+      <stop offset="100%" stop-color="#08080b"/>
+    </linearGradient>
+    <radialGradient id="bspell-glow" cx="62%" cy="62%" r="48%">
+      <stop offset="0%" stop-color="#ef233c" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#ef233c" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bspell-silver" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="60%" stop-color="#d4d4dc"/>
+      <stop offset="100%" stop-color="#8b8b98"/>
+    </linearGradient>
+    <linearGradient id="bspell-crimson" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff5a5f"/>
+      <stop offset="52%" stop-color="#d90429"/>
+      <stop offset="100%" stop-color="#8d0801"/>
+    </linearGradient>
+    <linearGradient id="bspell-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/>
+      <stop offset="35%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="192" height="192" rx="42" fill="url(#bspell-bg)"/>
+  <rect width="192" height="192" rx="42" fill="url(#bspell-glow)"/>
+  <rect width="192" height="192" rx="42" fill="url(#bspell-sheen)"/>
+
+  <!-- Clean geometric code/prose lines -->
+  <rect x="38" y="48" width="96" height="12" rx="6" fill="url(#bspell-silver)" opacity="0.5"/>
+  <rect x="38" y="76" width="116" height="12" rx="6" fill="url(#bspell-silver)"/>
+
+  <!-- Crimson spell-check squiggle underline -->
+  <path d="M38 102 Q45.5 94 53 102 T68 102 T83 102 T98 102 T113 102" fill="none" stroke="#ff4d5a" stroke-width="6.5" stroke-linecap="round"/>
+
+  <!-- Lower prose line -->
+  <rect x="38" y="124" width="66" height="12" rx="6" fill="url(#bspell-silver)" opacity="0.65"/>
+
+  <!-- Crimson blood-drop badge with crisp check -->
+  <path d="M138 108 C138 108 117 129 117 142 C117 153.6 126.4 163 138 163 C149.6 163 159 153.6 159 142 C159 129 138 108 138 108 Z" fill="url(#bspell-crimson)"/>
+  <path d="M129 143 L135.5 149.5 L148 136.5" fill="none" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

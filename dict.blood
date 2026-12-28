@@ -1,0 +1,323 @@
+/// Built-in English + developer dictionary, inflection stemming, config loading, and Levenshtein suggestions.
+namespace bspell
+
+@derive(Eq, Show, std.Json)
+pub struct SpellConfig {
+    pub words: Vec<str> = []
+    pub ignoreWords: Vec<str> = []
+    pub ignorePaths: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Issue {
+    pub file: str
+    pub line: u64
+    pub col: u64
+    pub word: str
+    pub suggestions: Vec<str> = []
+}
+
+pub struct Dictionary {
+    words: Set<str>
+    word_list: Vec<str>
+}
+
+// Compact core English + programming/academic vocabulary.
+// Inflected forms (-s, -es, -ed, -ing, -er, -est, -ly, -ness, -ment, -able, -tion) are resolved by the stemmer.
+priv const CORE_WORDS_A: str = "a about above accept access account across act action active actual add address admin advance advice affect after again against age agent agree ahead aim air alert algorithm align all allow almost alone along already also alter always among amount analysis analyze and angle animate another answer any apart api app appear apply approach archive area arg args argument array arrow article as ask asset assign assist assume async attach attempt attend audio audit author auto available avoid await aware away antialiased"
+
+priv const CORE_WORDS_B: str = "back backend background backup bad badge balance band bar base basic batch be bear beat because become before begin behalf behavior behind being believe below bench benchmark beside best beta better between beyond bias bib bibtex big binary bind bit blank block blog blood blue blur board body bold book bookmark boolean border both bottom bound box branch brand break brief bright bring broad broken browser bucket budget buffer bug build builder bundle burn burst busy but button buy by byte bytes"
+
+priv const CORE_WORDS_C: str = "cache calc calculate calendar call callback camel camp campus can cancel candidate canvas cap capable capacity capture card care career careful carry case cast catalog catch category cause cell center central chain change channel char character charge chart chat check checker checklist checksum child children chip choice choose chrome chunk ci circle cite citation clamp clang class classic clean clear cli click client clip clipboard clock clone close cloud cluster cmd code codebase codec collect collective color col column combine come command comment commit common compact compare compat compile compiler complete complex component compose compress compute concept concern concise config configure confirm conflict connect console const constant construct consume contact contain container content context continue contract contrast contribute control convention convert cookie cool copy core corner correct cost count counter couple course cover cpu craft crash create credit crisp critical cron cross crown crypto css csv ctrl cur curl current cursor custom cut cycle"
+
+priv const CORE_WORDS_D: str = "daily dark data database date day dead deadline deal debug decay decimal declare decode decorate deep default defer define definite delay delete demo dense deny dep depend deploy deps depth derive desc describe description design desktop detail detect dev develop device diff digest digit dir direct directory dirty disable discard discover disk dispatch display dist distance distinct distro divide div do doc docs document dogfood dom domain done dot double down download draft drag draw drift drive driver drop dry dual due dump dup duplicate duration during dynamic"
+
+priv const CORE_WORDS_E: str = "each eager early earn ease easy echo edge edit editor effect efficient effort eight either element elevate else email embed emit empty enable encode end engine english enhance enough ensure enter entire entry enum env environment equal eq err error escape especially essential est estimate even event ever every exact exam example exceed except exclude exec execute exist exit expand expect expire explain explicit export expose expr extend extra extract"
+
+priv const CORE_WORDS_F: str = "face fact factor fail failure fair fake fall false family fan far fast fatal feature feed feedback feel fetch few ffi field file filename fill filter final find fine finish fire first fit five fix flag flash flat flex flip float floor flow flush focus fold folder follow font food foot footer for forbid force foreign fork form format former forward found frame framework free fresh friction friend from front frontend frozen full fun function fundamental future fuzzy"
+
+priv const CORE_WORDS_G: str = "gain game gap garbage gate gather gc gear general generate generic get gif git github give glass glide global glob go goal good google gpu grace gradient grammar grant graph gray green grid groove group grow growth guard guess guide gutter gzip"
+
+priv const CORE_WORDS_H: str = "habit hack half hand handle hang happen happy hard hash have head header heading health heap hear heart heavy height hello help helper here hero hex hidden hide high highlight hint history hit hold hole home honest hook hop horizontal host hot hour house how html http hub human hundred"
+
+priv const CORE_WORDS_I: str = "icon id idea ideal ident identifier idiom idle if ignore image img impact impl implement import impose improve in include incoming index indicator info inline input insert inside inspect install instance instant instead int integer integrate integrity intent interactive interface internal into intro invalid invent ios ip is issue it item iter"
+
+priv const CORE_WORDS_J: str = "java javascript join json jsx jump just"
+
+priv const CORE_WORDS_K: str = "keep key keyboard keyword kind kit know knowledge"
+
+priv const CORE_WORDS_L: str = "lab label lag land landing lang language large last late later latest launch layer layout lazy lead leaf leak lean learn least leave left legal len length less lesson let letter level lex lexer lib libc library license life lifecycle lift light like limit line linear link lint linter linux list listen literal live load local lock log logic logo long look lookup loop loose lose loss lot low lower lua"
+
+priv const CORE_WORDS_M: str = "mac macos machine macro magic mail main maintain major make manage manifest manual map margin mark markdown marker market mask match math matrix matter max maybe mean measure media medium meet member mem memory menu merge message meta metadata method metric micro mid middle migrate min minimal minimum minor minute mirror miss missing mit mix mock mode model modern modify module moment monitor mono month more most motion mount mouse move msg much multi music must mut mutable mute"
+
+priv const CORE_WORDS_N: str = "name namespace narrow native nav navigate near neat need negative nest net network neutral never new news next nice night nine no node noise non none normal north not note nothing notice notify now null num number numeric"
+
+priv const CORE_WORDS_O: str = "obj object observe obsidian obtain obvious occur odd of off offer office official offline offset often ok old omit on once one online only onto open operate opinion opt option optional or order org organize origin original os other out outcome outer outline output outside over overall overflow overhead overlap override own owner"
+
+priv const CORE_WORDS_P: str = "pack package pad page paid pain pair palette pan panel paper parallel param parameter parent parse parser part partial pass passive past paste patch path pattern pause pay pdf peak peek pen pending people per percent perf perform period permit persist person phone php pick picker picture piece pill pin ping pipe pixel place plain plan plane platform play please plug plugin plus png pocket point pointer policy polish poll pop popular port portable portal portion pos position positive possible post potential power practice pre prefer prefix preload prepare present preserve press pretty prev preview previous price primary print prior privacy private priv pro probe problem proc process prod produce product profile prog program progress project prompt proof prop proper property protect proto protocol prove provide proxy pub public publish pull pulse pure push put python"
+
+priv const CORE_WORDS_Q: str = "quality query queue quick quiet quit quota quote"
+
+priv const CORE_WORDS_R: str = "race radial radio radius raise ram random range rank rapid rare rate ratio raw reach react read reader ready real reason rebase rebuild recall receive recent recipe record recover red redirect reduce ref reference refactor refresh regex region register regular reject rel relate relative release relevant reliable reload rely remain remark remote remove rename render renew repeat replace replay reply repo report req request require rescue research reserve reset resize resolve resource respect respond response rest restore restrict result resume retain retry return reuse reveal reverse review revise revision rewrite rich right ring risk road robust role roll root rotate rough round route router row ruby rule run runner runtime rust"
+
+priv const CORE_WORDS_S: str = "safe safety same sample sandbox save say scale scan scanner scene schedule schema scheme scope score screen screenshot script scroll scrub search second secret section secure security see seed seek seem seen select self send senior sense sent sentence separate seq sequence serial series serious serve server service session set setting settle seven several severe shade shader shadow shake shallow shape share sharp she sheet shell shift shine ship short shortcut should show shrink side sidebar sign signal silent silver similar simple simulate since single sink site six size sketch skill skip slash sleep slice slide slight slim slip slow small smart smooth snap snapshot snippet so social socket soft software solid solve some someone something soon sort sound source south space span sparse speak spec special specific speed spell spend spin split spot spread spring sql sqlite square src stable stack stage stale stamp stand standard star start state static status stay std steady steal step stick still stop storage store storm story str straight stream street strength stress strict strike string strip strong struct structure student studio study stuff style sub subject submit subset subtle subtract success such sudden suffix suggest suite sum summary summer sun super supply support suppose sure surface svg swap sweet swift switch symbol sync syntax sys system"
+
+priv const CORE_WORDS_T: str = "tab table tag tail take talk tall tap tape target task taste tcp team tech technical tell temp template ten tend term terminal test text than thank that the their them theme then there these they thick thin thing think third this thorough those though thought thousand thread three through throw thumb tick ticket tidy tie tight tile time timeline timeout timer tiny tip title tls to today todo toggle token toml tomorrow ton tone too tool toolchain toolkit top topic total touch tour toward track tracker trade traffic trail train trait transfer transform transition translate trap tree trend trial trigger trim trip trivial true trust try ts tsx tty tui tune tuple turn tutorial twelve twenty twice two type typo"
+
+priv const CORE_WORDS_U: str = "ui ultra unable uncheck under understand undo unify union unique unit unix unknown unless unlike unlock unpack unread unsafe unset until unused up update upgrade upload upon upper url us usage use user usual utf util utility"
+
+priv const CORE_WORDS_V: str = "valid validate value var variable variant vary vec vector vendor verb verbatim verify version vertical very via video view viewport vim virtual visible visit visual vite voice void volume vote"
+
+priv const CORE_WORDS_W: str = "wait wake walk wall want warn warning was wasm watch water wave way we weak web webhook webkit website week weekend weight welcome well went were west what whatever wheel when where whether which while white who whole why wide width wiki wild will win window windows wipe wire with within without word work worker workflow workspace world worry worse worst worth would wrap wrapper write writer wrong"
+
+priv const CORE_WORDS_XYZ: str = "xml yaml yarn year yellow yes yet yield you young your zero zip zone zoom"
+
+priv fn add_word_blob(mut dict: Dictionary, blob: str) {
+    for raw in blob.split(" ") {
+        if !raw.is_empty() {
+            if dict.words.insert(raw.clone()) {
+                dict.word_list.push(raw.clone())
+            }
+        }
+    }
+}
+
+pub fn Dictionary.new() -> Dictionary {
+    let dict = Dictionary {
+        words: Set.new(),
+        word_list: [],
+    }
+    add_word_blob(mut dict, CORE_WORDS_A)
+    add_word_blob(mut dict, CORE_WORDS_B)
+    add_word_blob(mut dict, CORE_WORDS_C)
+    add_word_blob(mut dict, CORE_WORDS_D)
+    add_word_blob(mut dict, CORE_WORDS_E)
+    add_word_blob(mut dict, CORE_WORDS_F)
+    add_word_blob(mut dict, CORE_WORDS_G)
+    add_word_blob(mut dict, CORE_WORDS_H)
+    add_word_blob(mut dict, CORE_WORDS_I)
+    add_word_blob(mut dict, CORE_WORDS_J)
+    add_word_blob(mut dict, CORE_WORDS_K)
+    add_word_blob(mut dict, CORE_WORDS_L)
+    add_word_blob(mut dict, CORE_WORDS_M)
+    add_word_blob(mut dict, CORE_WORDS_N)
+    add_word_blob(mut dict, CORE_WORDS_O)
+    add_word_blob(mut dict, CORE_WORDS_P)
+    add_word_blob(mut dict, CORE_WORDS_Q)
+    add_word_blob(mut dict, CORE_WORDS_R)
+    add_word_blob(mut dict, CORE_WORDS_S)
+    add_word_blob(mut dict, CORE_WORDS_T)
+    add_word_blob(mut dict, CORE_WORDS_U)
+    add_word_blob(mut dict, CORE_WORDS_V)
+    add_word_blob(mut dict, CORE_WORDS_W)
+    add_word_blob(mut dict, CORE_WORDS_XYZ)
+    dict
+}
+
+pub fn Dictionary.add_word(mut d: Dictionary, word: str) {
+    let lower = ascii_lower(word.trim())
+    if !lower.is_empty() {
+        if d.words.insert(lower.clone()) {
+            d.word_list.push(lower)
+        }
+    }
+}
+
+pub fn Dictionary.add_words(mut d: Dictionary, list: [str]) {
+    for i in 0..list.len() {
+        d.add_word(list[i])
+    }
+}
+
+priv fn has_stem(d: Dictionary, stem: str) -> bool {
+    if d.words.contains(stem) {
+        return true
+    }
+    // Try restoring silent 'e' (e.g. `making` -> `mak` -> `make`, `parsed` -> `pars` -> `parse`).
+    let with_e = "$stem"
+    with_e.push("e")
+    if d.words.contains(with_e) {
+        return true
+    }
+    // Try undoubling final consonant (e.g. `running` -> `runn` -> `run`, `mapped` -> `mapp` -> `map`).
+    let len = stem.len()
+    if len >= 3 && stem.byte(len - 1) == stem.byte(len - 2) {
+        let undoubled: view str = stem[..len - 1]
+        if d.words.contains(undoubled) {
+            return true
+        }
+    }
+    false
+}
+
+/// Check whether `word` is known (exact match or common English inflection of a known root).
+pub fn Dictionary.contains_word(d: Dictionary, word: str) -> bool {
+    let lower = ascii_lower(word)
+    if d.words.contains(lower) {
+        return true
+    }
+    let len = lower.len()
+    if len <= 3 {
+        return false
+    }
+
+    if lower.ends_with("ies") && len > 4 {
+        let base: view str = lower[..len - 3]
+        let y_form = "${base}y"
+        if d.words.contains(y_form) {
+            return true
+        }
+    }
+    if lower.ends_with("ied") && len > 4 {
+        let base: view str = lower[..len - 3]
+        let y_form = "${base}y"
+        if d.words.contains(y_form) {
+            return true
+        }
+    }
+    if lower.ends_with("es") && len > 4 {
+        let base: view str = lower[..len - 2]
+        if d.words.contains(base) {
+            return true
+        }
+    }
+    if lower.ends_with("s") && len > 3 {
+        let base: view str = lower[..len - 1]
+        if d.words.contains(base) {
+            return true
+        }
+    }
+    if lower.ends_with("ing") && len > 5 {
+        let base: view str = lower[..len - 3]
+        if has_stem(d, base.to_owned()) {
+            return true
+        }
+    }
+    if lower.ends_with("ed") && len > 4 {
+        let base: view str = lower[..len - 2]
+        if has_stem(d, base.to_owned()) {
+            return true
+        }
+    }
+    if lower.ends_with("er") && len > 4 {
+        let base: view str = lower[..len - 2]
+        if has_stem(d, base.to_owned()) {
+            return true
+        }
+    }
+    if lower.ends_with("est") && len > 5 {
+        let base: view str = lower[..len - 3]
+        if has_stem(d, base.to_owned()) {
+            return true
+        }
+    }
+    if lower.ends_with("ly") && len > 4 {
+        let base: view str = lower[..len - 2]
+        if d.words.contains(base) {
+            return true
+        }
+    }
+    if lower.ends_with("ness") && len > 6 {
+        let base: view str = lower[..len - 4]
+        if d.words.contains(base) {
+            return true
+        }
+    }
+    if lower.ends_with("ment") && len > 6 {
+        let base: view str = lower[..len - 4]
+        if d.words.contains(base) {
+            return true
+        }
+    }
+    if lower.ends_with("able") && len > 6 {
+        let base: view str = lower[..len - 4]
+        if has_stem(d, base.to_owned()) {
+            return true
+        }
+    }
+
+    false
+}
+
+/// Compute Levenshtein edit distance between two lowercase ASCII strings.
+pub fn edit_distance(a: str, b: str) -> u64 {
+    let alen = a.len()
+    let blen = b.len()
+    if alen == 0 {
+        return blen
+    }
+    if blen == 0 {
+        return alen
+    }
+
+    let prev: Vec<u64> = Vec.with_capacity(blen + 1)
+    let curr: Vec<u64> = Vec.filled(blen + 1, 0)
+    for j in 0..=blen {
+        prev.push(j)
+    }
+
+    for i in 0..alen {
+        curr[0] = i + 1
+        let ca = a.byte(i)
+        for j in 0..blen {
+            let cost: u64 = if ca == b.byte(j) { 0 } else { 1 }
+            let del = prev[j + 1] + 1
+            let ins = curr[j] + 1
+            let sub = prev[j] + cost
+            curr[j + 1] = std.num.min(del, std.num.min(ins, sub))
+        }
+        for j in 0..=blen {
+            prev[j] = curr[j]
+        }
+    }
+    prev[blen]
+}
+
+@derive(Eq, Show)
+priv struct RankedSuggestion {
+    word: str
+    dist: u64
+}
+
+/// Return up to `max_results` closest dictionary words within edit distance 2.
+pub fn Dictionary.suggest(d: Dictionary, word: str, max_results: u64) -> Vec<str> {
+    let lower = ascii_lower(word)
+    let wlen = lower.len()
+    let cands: Vec<RankedSuggestion> = []
+
+    for i in 0..d.word_list.len() {
+        let entry = d.word_list[i]
+        let elen = entry.len()
+        let len_diff = if elen > wlen { elen - wlen } else { wlen - elen }
+        if len_diff > 2 {
+            continue
+        }
+        let dist = edit_distance(lower, entry)
+        if dist > 0 && dist <= 2 {
+            cands.push(RankedSuggestion {
+                word: entry.clone(),
+                dist,
+            })
+        }
+    }
+
+    cands.sort_by { a, b =>
+        if a.dist != b.dist {
+            a.dist.cmp(b.dist)
+        } else {
+            a.word.cmp(b.word)
+        }
+    }
+
+    let out: Vec<str> = []
+    let take = std.num.min(max_results, cands.len())
+    for i in 0..take {
+        out.push(cands[i].word.clone())
+    }
+    out
+}
+
+/// Parse a `cspell.json` or `bspell.json` configuration string.
+pub fn parse_config(text: str) -> SpellConfig fails { std.json.Bad } {
+    std.json.decode<SpellConfig>(text)?
+}
