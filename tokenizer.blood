@@ -1,0 +1,240 @@
+/// Code- and Markdown-aware word tokenizer with inline `cspell:` / `bspell:` directive support.
+namespace bspell
+
+@derive(Eq, Show)
+pub struct WordToken {
+    pub text: str
+    pub line: u64
+    pub col: u64
+}
+
+@derive(Eq, Show)
+pub struct TokenizedDoc {
+    pub tokens: Vec<WordToken>
+    pub inline_ignores: Vec<str>
+}
+
+@derive(Copy, Eq, Show)
+pub struct TokenizeOptions {
+    pub min_length: u64 = 3
+    pub skip_code_blocks: bool = false
+}
+
+priv fn is_upper(b: u8) -> bool {
+    b >= 'A' && b <= 'Z'
+}
+
+priv fn is_lower(b: u8) -> bool {
+    b >= 'a' && b <= 'z'
+}
+
+priv fn is_alpha(b: u8) -> bool {
+    is_upper(b) || is_lower(b)
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn is_hex_digit(b: u8) -> bool {
+    is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+priv fn is_ident_char(b: u8) -> bool {
+    is_alpha(b) || is_digit(b) || b == '_' || b == '\''
+}
+
+priv fn is_url_char(b: u8) -> bool {
+    b > ' ' && b != '"' && b != '\'' && b != ')' && b != ']' && b != '>' && b != '<' && b != '`'
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        out.push_byte(if is_upper(b) { b + 32 } else { b })
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn starts_at(line: str, at: u64, prefix: str) -> bool {
+    let plen = prefix.len()
+    if at + plen > line.len() {
+        return false
+    }
+    for i in 0..plen {
+        if line.byte(at + i) != prefix.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn extract_directive_words(line: str, marker: str, mut out: Vec<str>) {
+    let lower = ascii_lower(line)
+    let found = try lower.find(marker)
+    let .Ok(idx) = found else {
+        return
+    }
+    let start = idx + marker.len()
+    let rest_view: view str = lower[start..]
+    let rest_owned = rest_view.to_owned()
+    let cleaned = rest_owned.replace(",", " ").replace(";", " ").replace("*/", " ")
+    for part in cleaned.split(" ") {
+        let w = part.trim()
+        if !w.is_empty() && is_alpha(w.byte(0)) {
+            out.push(w)
+        }
+    }
+}
+
+/// Split an identifier span (letters only) on camelCase, PascalCase, and acronym boundaries.
+/// Examples: `ToolDirectory` -> `Tool`, `Directory`; `HTMLParser` -> `HTML`, `Parser`.
+priv fn emit_camel_parts(
+    line: str,
+    start: u64,
+    end: u64,
+    line_no: u64,
+    min_len: u64,
+    mut tokens: Vec<WordToken>,
+) {
+    let part_start = start
+    let i = start + 1
+    while i < end {
+        let prev = line.byte(i - 1)
+        let cur = line.byte(i)
+        let has_next = i + 1 < end
+        let next_is_lower = has_next && is_lower(line.byte(i + 1))
+
+        let split_lower_to_upper = is_lower(prev) && is_upper(cur)
+        let split_acronym = is_upper(prev) && is_upper(cur) && next_is_lower
+
+        if split_lower_to_upper || split_acronym {
+            if i - part_start >= min_len {
+                let slice: view str = line[part_start..i]
+                tokens.push(WordToken {
+                    text: slice.to_owned(),
+                    line: line_no,
+                    col: part_start + 1,
+                })
+            }
+            part_start = i
+        }
+        i += 1
+    }
+
+    if end - part_start >= min_len {
+        let slice: view str = line[part_start..end]
+        tokens.push(WordToken {
+            text: slice.to_owned(),
+            line: line_no,
+            col: part_start + 1,
+        })
+    }
+}
+
+/// Tokenize a single source or Markdown document into spell-checkable words with line/col coordinates.
+pub fn tokenize_text(text: str, opts: TokenizeOptions) -> TokenizedDoc {
+    let tokens: Vec<WordToken> = []
+    let inline_ignores: Vec<str> = []
+    let in_code_fence = false
+    let disabled = false
+    let skip_next = false
+
+    let raw_lines = text.lines()
+    for li in 0..raw_lines.len() {
+        let raw = raw_lines[li]
+        let line = if raw.ends_with("\r") {
+            let v: view str = raw[..raw.len() - 1]
+            v.to_owned()
+        } else {
+            raw.clone()
+        }
+        let line_no = li + 1
+        let trimmed = line.trim()
+
+        if opts.skip_code_blocks && trimmed.starts_with("```") {
+            in_code_fence = !in_code_fence
+            skip_next = false
+            continue
+        }
+        if in_code_fence {
+            continue
+        }
+
+        let lower = ascii_lower(line)
+        if lower.contains("cspell:ignore ") || lower.contains("bspell:ignore ") {
+            extract_directive_words(line, "cspell:ignore ", mut inline_ignores)
+            extract_directive_words(line, "bspell:ignore ", mut inline_ignores)
+            skip_next = false
+            continue
+        }
+        if lower.contains("cspell:disable-next-line") || lower.contains("bspell:disable-next-line") {
+            skip_next = true
+            continue
+        }
+        if lower.contains("cspell:disable") || lower.contains("bspell:disable") {
+            disabled = true
+            skip_next = false
+            continue
+        }
+        if lower.contains("cspell:enable") || lower.contains("bspell:enable") {
+            disabled = false
+            skip_next = false
+            continue
+        }
+
+        if skip_next {
+            skip_next = false
+            continue
+        }
+        if disabled {
+            continue
+        }
+
+        let n = line.len()
+        let i: u64 = 0
+        while i < n {
+            // Skip URLs (`http://`, `https://`, `mailto:`).
+            if starts_at(line, i, "http://") || starts_at(line, i, "https://") || starts_at(line, i, "mailto:") {
+                while i < n && is_url_char(line.byte(i)) {
+                    i += 1
+                }
+                continue
+            }
+
+            // Skip hex literals (`0x...` / `0X...`).
+            if i + 2 < n && line.byte(i) == '0' && (line.byte(i + 1) == 'x' || line.byte(i + 1) == 'X') && is_hex_digit(line.byte(i + 2)) {
+                i += 2
+                while i < n && (is_hex_digit(line.byte(i)) || line.byte(i) == '_') {
+                    i += 1
+                }
+                continue
+            }
+
+            // Skip escape sequences like `\n`, `\t`, `\x1b`.
+            if line.byte(i) == '\\' && i + 1 < n {
+                i += 2
+                continue
+            }
+
+            if is_alpha(line.byte(i)) {
+                let start = i
+                while i < n && is_alpha(line.byte(i)) {
+                    i += 1
+                }
+                let end = i
+                // Skip if immediately glued to trailing hex-like digits (e.g. `sha256` or `v1a2b3c` stays split cleanly).
+                if end > start {
+                    emit_camel_parts(line, start, end, line_no, opts.min_length, mut tokens)
+                }
+            } else if is_ident_char(line.byte(i)) {
+                i += 1
+            } else {
+                i += 1
+            }
+        }
+    }
+
+    TokenizedDoc { tokens, inline_ignores }
+}

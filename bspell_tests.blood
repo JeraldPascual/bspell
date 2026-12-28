@@ -1,0 +1,89 @@
+/// Unit and CLI pipeline tests for `bspell`.
+namespace bspell
+
+test "splits camelCase, PascalCase, snake_case, and acronyms with exact columns" {
+    let doc = tokenize_text("const getHTTPUrl = tool_directory", TokenizeOptions {})
+    let words: Vec<str> = []
+    for t in doc.tokens {
+        words.push(t.text.clone())
+    }
+    assert words == ["const", "get", "HTTP", "Url", "tool", "directory"]
+    assert doc.tokens[0].line == 1
+    assert doc.tokens[0].col == 1
+    assert doc.tokens[1].col == 7
+    assert doc.tokens[2].col == 10
+    assert doc.tokens[3].col == 14
+}
+
+test "skips URLs, hex literals, and fenced code blocks when requested" {
+    let md = "Visit https://example.org/docs/guide and use 0xdeadbeef.\n```\nfn foobarbaz() {}\n```\nClean text.\n"
+    let doc = tokenize_text(md, TokenizeOptions { min_length: 3, skip_code_blocks: true })
+    for t in doc.tokens {
+        assert t.text != "foobarbaz"
+        assert t.text != "deadbeef"
+        assert t.text != "example"
+    }
+}
+
+test "supports cspell:ignore and cspell:disable-next-line directives" {
+    let src = "// cspell:ignore zephryx quibbles\nlet app = zephryx + quibbles\n// cspell:disable-next-line\nlet nope = qwertyuiop\nlet bad = funtion\n"
+    let dict = Dictionary.new()
+    let issues = check_document("demo.ts", src, dict, TokenizeOptions {}, true)
+    assert issues.len() == 1
+    assert issues[0].word == "funtion"
+    assert issues[0].line == 5
+    assert issues[0].suggestions.contains("function")
+}
+
+test "inflection stemmer recognizes common English word endings" {
+    let dict = Dictionary.new()
+    assert dict.contains_word("parsing")
+    assert dict.contains_word("parsed")
+    assert dict.contains_word("running")
+    assert dict.contains_word("categories")
+    assert dict.contains_word("quickly")
+    assert !dict.contains_word("recieve")
+}
+
+test "cspell.json config adds custom words and formats text, words-only, and JSON" {
+    let cfg = parse_config("""
+        {
+          "words": ["zephryx", "acme"],
+          "ignoreWords": ["quibbles"],
+          "ignorePaths": ["dist"]
+        }
+    """)?
+    let dict = Dictionary.new()
+    let args = cli.parse<Args>(["--suggest", "--word", "cobaltx"])?
+    apply_cli_words(mut dict, cfg, args)
+
+    let text = "Acme builds Zephryx, Quibbles, and Cobaltx without recieve errors."
+    let issues = check_document("README.md", text, dict, TokenizeOptions {}, true)
+    assert issues.len() == 1
+    assert issues[0].word == "recieve"
+    assert issues[0].suggestions.contains("receive")
+
+    let text_out = format_issues(issues, args)
+    assert text_out.exit_code == 1
+    assert text_out.stdout.contains("README.md:1:")
+    assert text_out.stdout.contains("Unknown word (recieve)")
+    assert text_out.stdout.contains("receive")
+
+    let json_args = cli.parse<Args>(["--format", "json"])?
+    let json_out = format_issues(issues, json_args)
+    assert json_out.exit_code == 1
+    assert json_out.stdout.contains("\"word\":\"recieve\"")
+
+    let words_args = cli.parse<Args>(["--words-only"])?
+    let words_out = format_issues(issues, words_args)
+    assert words_out.stdout == "recieve\n"
+}
+
+test "clean document returns exit code 0" {
+    let dict = Dictionary.new()
+    let issues = check_document("notes.md", "Simple clean code works fast.", dict, TokenizeOptions {}, false)
+    let args = cli.parse<Args>([])?
+    let out = format_issues(issues, args)
+    assert out.exit_code == 0
+    assert out.stdout == ""
+}

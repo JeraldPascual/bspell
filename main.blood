@@ -1,0 +1,292 @@
+/// `bspell`: a fast source-code and Markdown spell checker in Blood inspired by `cspell`.
+namespace bspell
+
+@derive(cli.Command)
+pub struct Args {
+    @cli.Command(short: "c", help: "Path to bspell.json or cspell.json config file", default: "")
+    config: str,
+    @cli.Command(help: "Path to newline-separated extra dictionary file", default: "")
+    words_file: str,
+    @cli.Command(short: "w", help: "Comma-separated extra allowed words", default: "")
+    word: str,
+    @cli.Command(short: "f", help: "Output format: text or json", default: "text")
+    format: str,
+    @cli.Command(help: "Include dictionary suggestions for each unknown word")
+    suggest: bool,
+    @cli.Command(help: "Print only unique unknown words sorted alphabetically")
+    words_only: bool,
+    @cli.Command(help: "Minimum token length to check", default: "3")
+    min_length: u64,
+    @cli.Command(help: "Skip Markdown fenced code blocks")
+    skip_code_blocks: bool,
+    @cli.Command(positional: true, help: "Files or directories to check (reads stdin if omitted)")
+    paths: Vec<str>,
+}
+
+@derive(Eq, Show)
+pub struct CheckOutput {
+    pub exit_code: u8
+    pub stdout: str
+}
+
+priv fn should_skip_dir(name: str) -> bool {
+    name == ".git" || name == "node_modules" || name == "target" || name == "dist" || name == "out" || name == ".next" || name == ".blood"
+}
+
+priv fn is_probably_binary(bytes: [u8]) -> bool {
+    let check_len = std.num.min(bytes.len(), 4096)
+    for i in 0..check_len {
+        if bytes[i] == 0 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn path_ignored(path: str, patterns: [str]) -> bool {
+    for i in 0..patterns.len() {
+        let pat = patterns[i]
+        if !pat.is_empty() && path.contains(pat) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn collect_files(target: str, ignore_paths: [str], mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if path_ignored(target, ignore_paths) {
+        return
+    }
+    let st = std.sys.Fs.lstat(target)?
+    if st.kind is .Dir {
+        let entries = std.sys.Fs.list(target)?
+        for entry in entries {
+            if entry.kind is .Dir {
+                if !should_skip_dir(entry.name) {
+                    collect_files(std.path.join(target, entry.name), ignore_paths, mut out)?
+                }
+            } else if entry.kind is .File {
+                let child = std.path.join(target, entry.name)
+                if !path_ignored(child, ignore_paths) {
+                    out.push(child)
+                }
+            }
+        }
+    } else if st.kind is .File {
+        out.push(target.clone())
+    }
+}
+
+/// Check a single text document against `dict` and return all unknown-word issues.
+pub fn check_document(
+    file: str,
+    text: str,
+    dict: Dictionary,
+    tok_opts: TokenizeOptions,
+    with_suggest: bool,
+) -> Vec<Issue> {
+    let doc = tokenize_text(text, tok_opts)
+    let local_ignores = Set.new()
+    for w in doc.inline_ignores {
+        let _ = local_ignores.insert(w.clone())
+    }
+
+    let issues: Vec<Issue> = []
+    for tok in doc.tokens {
+        let lower = ascii_lower(tok.text)
+        if local_ignores.contains(lower) {
+            continue
+        }
+        if !dict.contains_word(tok.text) {
+            let sugs = if with_suggest { dict.suggest(tok.text, 3) } else { [] }
+            issues.push(Issue {
+                file: file.clone(),
+                line: tok.line,
+                col: tok.col,
+                word: tok.text.clone(),
+                suggestions: sugs,
+            })
+        }
+    }
+    issues
+}
+
+/// Render issues in `text`, `words-only`, or `json` format.
+pub fn format_issues(issues: [Issue], args: Args) -> CheckOutput {
+    let exit_code: u8 = if issues.len() == 0 { 0 } else { 1 }
+
+    if args.format == "json" {
+        let list: Vec<Issue> = []
+        for i in 0..issues.len() {
+            list.push(issues[i].clone())
+        }
+        let encoded = std.json.encode(list)
+        let out = std.bytes.Bytes.with_capacity(encoded.len() + 1)
+        out.push_str(encoded)
+        out.push_byte('\n')
+        return CheckOutput { exit_code, stdout: out.to_str() ?? "[]\n" }
+    }
+
+    if args.words_only {
+        let seen = Set.new()
+        let uniq: Vec<str> = []
+        for i in 0..issues.len() {
+            let w = ascii_lower(issues[i].word)
+            if seen.insert(w.clone()) {
+                uniq.push(w)
+            }
+        }
+        uniq.sort()
+        let out = std.bytes.Bytes.new()
+        for w in uniq {
+            out.push_str(w)
+            out.push_byte('\n')
+        }
+        return CheckOutput { exit_code, stdout: out.to_str() ?? "" }
+    }
+
+    let out = std.bytes.Bytes.new()
+    for i in 0..issues.len() {
+        let item = issues[i]
+        out.push_str(item.file)
+        out.push_byte(':')
+        out.push_u64(item.line)
+        out.push_byte(':')
+        out.push_u64(item.col)
+        out.push_str(" - Unknown word (")
+        out.push_str(item.word)
+        out.push_byte(')')
+        if !item.suggestions.is_empty() {
+            out.push_str(" [did you mean: ")
+            out.push_str(std.text.join(item.suggestions, ", "))
+            out.push_byte(']')
+        }
+        out.push_byte('\n')
+    }
+    CheckOutput { exit_code, stdout: out.to_str() ?? "" }
+}
+
+/// Apply extra CLI words and config entries to `dict`.
+pub fn apply_cli_words(mut dict: Dictionary, cfg: SpellConfig, args: Args) {
+    dict.add_words(cfg.words)
+    dict.add_words(cfg.ignoreWords)
+    if !args.word.is_empty() {
+        for part in args.word.split(",") {
+            dict.add_word(part)
+        }
+    }
+}
+
+priv fn load_config_auto(path: str) -> SpellConfig needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !path.is_empty() {
+        let raw = std.sys.Fs.read_text(path)?
+        return parse_config(raw)?
+    }
+    if std.sys.Fs.exists("bspell.json")? {
+        let raw = std.sys.Fs.read_text("bspell.json")?
+        return parse_config(raw)?
+    }
+    if std.sys.Fs.exists("cspell.json")? {
+        let raw = std.sys.Fs.read_text("cspell.json")?
+        return parse_config(raw)?
+    }
+    SpellConfig {}
+}
+
+priv fn load_optional_words_file(path: str, mut dict: Dictionary) needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(path) ?? ""
+    if raw.is_empty() {
+        return
+    }
+    for line in raw.lines() {
+        let trimmed = line.trim()
+        if !trimmed.is_empty() && !trimmed.starts_with("#") {
+            dict.add_word(trimmed)
+        }
+    }
+}
+
+priv fn load_default_dictionary(mut dict: Dictionary) needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("BSPELL_DICT") is .Some(env_path) {
+        if !env_path.is_empty() && (std.sys.Fs.exists(env_path) ?? false) {
+            load_optional_words_file(env_path, mut dict)
+            return
+        }
+    }
+    let has_local = std.sys.Fs.exists("dictionaries/en.txt") ?? false
+    if has_local {
+        load_optional_words_file("dictionaries/en.txt", mut dict)
+    }
+}
+
+pub fn run_bspell(args: Args) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let cfg = load_config_auto(args.config)?
+    let dict = Dictionary.new()
+    load_default_dictionary(mut dict)
+    apply_cli_words(mut dict, cfg, args)
+
+    if !args.words_file.is_empty() {
+        let raw_words = std.sys.Fs.read_text(args.words_file)?
+        for line in raw_words.lines() {
+            let trimmed = line.trim()
+            if !trimmed.is_empty() && !trimmed.starts_with("#") {
+                dict.add_word(trimmed)
+            }
+        }
+    }
+
+    let tok_opts = TokenizeOptions {
+        min_length: args.min_length,
+        skip_code_blocks: args.skip_code_blocks,
+    }
+
+    let all_issues: Vec<Issue> = []
+    if args.paths.is_empty() {
+        let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+        let text = bytes.to_str()?
+        let hits = check_document("stdin", text, dict, tok_opts, args.suggest)
+        all_issues.append_move(move hits)
+    } else {
+        let files: Vec<str> = []
+        for p in args.paths {
+            collect_files(p, cfg.ignorePaths, mut files)?
+        }
+        files.sort()
+        for f in files {
+            let raw = std.sys.Fs.read(f)?
+            if is_probably_binary(raw) {
+                continue
+            }
+            let text = std.text.from_utf8_lossy(raw)
+            let hits = check_document(f, text, dict, tok_opts, args.suggest)
+            all_issues.append_move(move hits)
+        }
+    }
+
+    let res = format_issues(all_issues, args)
+    if !res.stdout.is_empty() {
+        std.sys.Stdio.write_out(res.stdout)?
+    }
+    res.exit_code
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        let args = cli.parse_versioned<Args>("bspell", "0.1.0", std.os.args())?
+        run_bspell(args)?
+    } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("bspell: io error: $path")
+            2
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("bspell: input is not valid UTF-8")
+            2
+        },
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("bspell: invalid JSON config")
+            2
+        },
+        u => cli.report(u),
+    }
+}
