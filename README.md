@@ -4,7 +4,7 @@
 
 <h1 align="center">bspell <a href="https://builtwithblood.com/p/JeraldPascual/sift">
   <img src="https://builtwithblood.com/badge/JeraldPascual/sift" alt="Listed on Built with Blood" />
-</a></h1>
+</h1>
 
 <p align="center">
   A zero-GC source-code and Markdown spell checker written in <a href="https://blood-lang.org">Blood</a>, inspired by <code>cspell</code>. 
