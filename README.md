@@ -2,8 +2,9 @@
   <img src="./assets/logo.svg" width="96" height="96" alt="bspell logo"> 
 </p>
 
-<h1 align="center">bspell <a href="https://builtwithblood.com/p/JeraldPascual/sift">
-  <img src="https://builtwithblood.com/badge/JeraldPascual/sift" alt="Listed on Built with Blood" />
+<h1 align="center">bspell <a href="https://builtwithblood.com/p/JeraldPascual/bspell">
+  <img src="https://builtwithblood.com/badge/JeraldPascual/bspell" alt="Listed on Built with Blood" />
+</a>
 </h1>
 
 <p align="center">
