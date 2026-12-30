@@ -272,7 +272,7 @@ pub fn run_bspell(args: Args) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Std
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     try {
-        let args = cli.parse_versioned<Args>("bspell", "0.1.0", std.os.args())?
+        let args = cli.parse_versioned<Args>("bspell", "0.1.1", std.os.args())?
         run_bspell(args)?
     } catch {
         std.sys.IoError { path, .. } => {
