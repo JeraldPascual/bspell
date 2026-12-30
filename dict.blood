@@ -111,6 +111,7 @@ pub fn Dictionary.new() -> Dictionary {
     add_word_blob(mut dict, CORE_WORDS_V)
     add_word_blob(mut dict, CORE_WORDS_W)
     add_word_blob(mut dict, CORE_WORDS_XYZ)
+    add_embedded_en_words(mut dict)
     dict
 }
 
